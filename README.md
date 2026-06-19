@@ -1,6 +1,8 @@
-[ForecastingExperiment_Advance.py](https://github.com/user-attachments/files/29138783/ForecastingExperiment_Advance.py)
-[Sales.xlsx](https://github.com/user-attachments/files/29138778/Sales.xlsx)
-# Dissertation-Forecasting# -*- coding: utf-8 -*-
+[ForecastingExperiment_Advance.py](https://github.com/user-attachments/files/29140155/ForecastingExperiment_Advance.py)
+[Sales.xlsx](https://github.com/user-attachments/files/29140139/Sales.xlsx)
+[Uploading ForecastingExperiment_Advance.py…]()
+
+# -*- coding: utf-8 -*-
 """
 Created on Wed Jun 17 20:07:50 2026
 
@@ -9,120 +11,103 @@ Created on Wed Jun 17 20:07:50 2026
 
 import pandas as pd
 import numpy as np
+from statsmodels.tsa.holtwinters import ExponentialSmoothing
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 
-#Load Excel file
+#Load Data
 data_excel = pd.read_excel("D:/MASTERS/SEMESTER 2/DISSERTATION/Code/Experiment/sales.xlsx")
-
-# Select products
-products = data_excel["Product"]. unique()
+products = data_excel["Product"].unique()
 results = []
 
-#Loop over products
+#Build lag features for ML
+def build_lag_features(series, n_lags=4):
+    X, y = [], []
+    for i in range(n_lags, len(series)):
+        X.append(series[i - n_lags:i])
+        y.append(series[i])
+    return np.array(X), np.array(y)
 
+#Main Loop
 for product in products:
-
-    print(f"\nProcessing Product: {product}")
+    print(f"\n{'='*50}")
+    print(f"Processing Product: {product}")
 
     product_data = data_excel[data_excel["Product"] == product]
-    data = pd.to_numeric(product_data["Sales"], errors='coerce')
-    data = data.dropna().values
+    data = pd.to_numeric(product_data["Sales"], errors="coerce").dropna().values
 
-    print("Total data points:", len(data))
-
-    # Extract sales column
-    data = product_data["Sales"].values
+    print(f"Total data points: {len(data)}")
 
     # Train-test split (75% / 25%)
-    split = int(len(data)*0.75)
-    train = data[:split]
-    test = data[split:]
+    split = int(len(data) * 0.75)
+    train, test = data[:split], data[split:]
+    print(f"Train: {len(train)} | Test: {len(test)}")
 
-    #print("Split index:", split)
-    #print("Total data points:", len(data))
-    #print("Train size:", len(train))
-    #print("Test size:", len(test))
-    #print(product_data)
-    #print("Number of rows:", len(product_data))
-    #print(data_excel["Product"].unique())
-
-    #Check Data size
     if len(train) < 5:
-        print(f"Product {product} skipped - insufficient data") 
+        print("Skipped — insufficient training data.")
         continue
 
     # TRADITIONAL FORECAST
-    from statsmodels.tsa.holtwinters import ExponentialSmoothing
-
-    model = ExponentialSmoothing(train, trend="add")
-    fit = model.fit()
-    forecast_trad = np.round(fit.forecast(len(test)))
-
-    print(f"Product {product} - Traditional Forecast:", forecast_trad)
+    es_model = ExponentialSmoothing(train, trend="add", initialization_method="estimated")
+    es_fit = es_model.fit(optimized=True)
+    forecast_trad = np.round(es_fit.forecast(len(test))).astype(int)
+    print(f"Traditional Forecast: {forecast_trad}")
 
     # MACHINE LEARNING
-    from sklearn.ensemble import RandomForestRegressor
+    N_LAGS = 4
+    X_train, y_train = build_lag_features(train, n_lags=N_LAGS)
 
-    X = []
-    y = []
+    if len(X_train) < 5:
+        print("Skipped ML — not enough training rows after lagging.")
+        mae_ml, rmse_ml = None, None
+    else: 
+        rf_model = RandomForestRegressor(n_estimators=100, random_state=42)
+        rf_model.fit(X_train, y_train)
 
-    for i in range(len(train)-2):
-        X.append([train[i], train[i+1]])
-        y.append(train[i+2])
-
-    X = np.array(X)
-    y = np.array(y)
-
-    model_ml = RandomForestRegressor(n_estimators=100, random_state=42)
-    model_ml.fit(X, y)
-
-    # Forecast
-    last_values = [train[-2], train[-1]]
-    forecast_ml = []
-
-    for _ in range(len(test)):
-        pred = model_ml.predict([last_values])
-        value = float(pred[0])
-        forecast_ml.append(round(value))
-        last_values = [last_values[1], value]
-
-    print(f"Product {product} - ML Forecast:", forecast_ml)
-
+        # Forecast
+        history = list(train[-N_LAGS:])  # seed with last known values
+        forecast_ml = []
+        for _ in range(len(test)):
+            pred = rf_model.predict([history[-N_LAGS:]])[0]
+            value = round(pred)
+            forecast_ml.append(value)
+            history.append(value)
+        print(f"ML Forecast:          {forecast_ml}")
+       
     # ACCURACY
-    from sklearn.metrics import mean_absolute_error, mean_squared_error
+        mae_trad  = round(mean_absolute_error(test, forecast_trad), 2)
+        mae_ml    = round(mean_absolute_error(test, forecast_ml), 2)
+        rmse_trad = round(root_mean_squared_error(test, forecast_trad), 2)
+        rmse_ml   = round(root_mean_squared_error(test, forecast_ml), 2)
+        
+        def mape(actual, forecast):
+            actual, forecast = np.array(actual), np.array(forecast)
+            return round(np.mean(np.abs((actual - forecast) / actual)) * 100, 2)
 
-    mae_trad = round(mean_absolute_error(test, forecast_trad), 2)
-    mae_ml = round(mean_absolute_error(test, forecast_ml), 2)
+        mape_trad = mape(test, forecast_trad)
+        mape_ml   = mape(test, forecast_ml)
+        
+    print(f"\nMAE  — Traditional: {mae_trad}  |  ML: {mae_ml}")
+    print(f"RMSE — Traditional: {rmse_trad}  |  ML: {rmse_ml}")
+    print(f"MAPE — Traditional: {mape_trad}%  |  ML: {mape_ml}%")
 
-    rmse_trad = round(np.sqrt(mean_squared_error(test, forecast_trad)), 2)
-    rmse_ml = round(np.sqrt(mean_squared_error(test, forecast_ml)), 2)
-
-    print("MAE Traditional:", mae_trad)
-    print("MAE ML:", mae_ml)
-
-    print("RMSE Traditional:", rmse_trad)
-    print("RMSE ML:", rmse_ml)
-    
-    #Store results
     results.append({
-        "Product": product,
-        "MAE_Traditional": mae_trad,
-        "MAE_ML": mae_ml,
+        "Product":          product,
+        "MAE_Traditional":  mae_trad,
+        "MAE_ML":           mae_ml,
         "RMSE_Traditional": rmse_trad,
-        "RMSE_ML": rmse_ml
+        "RMSE_ML":          rmse_ml,
+        "MAPE_Traditional": mape_trad,
+        "MAPE_ML":          mape_ml,
     })
-
-#Final results
-
+    
+#Summary
 results_df = pd.DataFrame(results)
 
 print("\n=== PER PRODUCT RESULTS ===")
-print(results_df)
+print(results_df.to_string(index=False))
 
-print("\n=== OVERALL RESULTS ===")
-
-print("Average MAE Traditional:", round(results_df["MAE_Traditional"].mean(), 2))
-print("Average MAE ML:", round(results_df["MAE_ML"].mean(), 2))
-
-print("Average RMSE Traditional:", round(results_df["RMSE_Traditional"].mean(), 2))
-print("Average RMSE ML:", round(results_df["RMSE_ML"].mean(), 2))
+print("\n=== OVERALL AVERAGES ===")
+for col in ["MAE_Traditional", "MAE_ML", "RMSE_Traditional", "RMSE_ML"]:
+    print(f"Avg {col}: {round(results_df[col].mean(), 2)}")
