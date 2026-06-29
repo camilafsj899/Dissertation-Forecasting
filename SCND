@@ -1,0 +1,169 @@
+# ======================
+# IMPORT LIBRARIES
+# ======================
+import gurobipy as gp
+from gurobipy import GRB
+
+# ======================
+# DATA NETWORK STRUCTURE
+# ======================
+
+# Factory supply capacities
+supply = {'Liverpool': 600}
+
+# Depot capacities
+through = {
+    'Birmingham': 200,
+    'London': 200
+}
+
+# Transport costs
+arcs, cost = gp.multidict({
+    ('Liverpool', 'Birmingham'): 1,
+    ('Liverpool', 'London'): 1,
+    ('Liverpool', 'C1'): 3,
+    ('Liverpool', 'C2'): 3,
+    ('Liverpool', 'C3'): 3,
+    ('Birmingham', 'C1'): 1,
+    ('Birmingham', 'C2'): 1,
+    ('London', 'C2'): 1,
+    ('London', 'C3'): 1,
+})
+
+# ======================
+# DEMAND ALLOCATION MODULE
+# ======================
+def allocate_demand(forecast, customer_share):
+    total = sum(forecast)
+    return{
+        customer: round(total*share)
+        for customer, share in customer_share.items()
+   }
+
+# ======================
+# SCND FUNCTION
+# ======================
+def run_scnd(demand, label):
+    print(f"\n---Running SCND: {label}---")
+    
+    #Debug Checks
+    #print("\nDemand distribution:", demand)
+    #print("Total Demand:", sum(demand.values()))
+    #print("Total Supply:", sum(supply.values()))
+    #print("Total Depot Capacity:", sum(through.values()))
+
+    #Model Creation
+    model = gp.Model(f"SCND_{label}")
+    model.setParam('OutputFlag',0)
+        
+    # Decision variables
+    flow = model.addVars(arcs, obj=cost, vtype=GRB.INTEGER, name="flow")
+
+    # ----------------------
+    # Factory capacity
+    # ----------------------
+    for factory in supply:
+        model.addConstr(
+            gp.quicksum(flow[i, j] for (i, j) in arcs if i == factory)
+            <= supply[factory]
+        )
+
+    # ----------------------
+    # Demand constraints
+    # ----------------------
+    for customer in demand:
+        model.addConstr(
+            gp.quicksum(flow[i, j] for (i, j) in arcs if j == customer)
+            == demand[customer]
+        )
+
+    # ----------------------
+    # Flow conservation (depots)
+    # ----------------------
+    for depot in through:
+        model.addConstr(
+            gp.quicksum(flow[i, j] for (i, j) in arcs if j == depot)
+            >=
+            gp.quicksum(flow[i, j] for (i, j) in arcs if i == depot)
+        )
+
+    # ----------------------
+    # Depot capacity
+    # ----------------------
+    for depot in through:
+        model.addConstr(
+            gp.quicksum(flow[i, j] for (i, j) in arcs if i == depot)
+            <= through[depot]
+        )
+
+    # ----------------------
+    # Optimise
+    # ----------------------
+    model.optimize()
+
+    if model.status == GRB.OPTIMAL:
+        
+        print("Cost:", model.ObjVal)
+
+        print("Flows:")
+        for (i, j) in arcs:
+            val = flow[i, j].x
+            if val > 0:
+                print(f"{i} → {j}: {int(val)}")
+
+        return model.ObjVal
+    
+    else:
+        print("Model infeasible!")
+        return None
+
+# ======================
+# CUSTOMER DISTRIBUTION
+# =====================
+customer_share = {'C1': 0.4,'C2': 0.3,'C3': 0.3,}
+
+# ======================
+# FORECAST INPUTS
+# ======================
+
+forecast_A_trad = [136, 127, 118]
+forecast_A_ml = [149, 151, 150]
+
+forecast_B_trad = [101, 104, 107]
+forecast_B_ml = [78, 72, 89]
+
+# ======================
+# DEMAND MAPPING
+# ======================
+
+# Product A
+demand_A_trad = allocate_demand(forecast_A_trad, customer_share)
+demand_A_ml = allocate_demand(forecast_A_ml, customer_share)
+
+# Product B
+demand_B_trad = allocate_demand(forecast_B_trad, customer_share)
+demand_B_ml = allocate_demand(forecast_B_ml, customer_share)
+
+# ======================
+# RUN SCENARIOS
+# ======================
+
+cost_A_trad = run_scnd(demand_A_trad, "A_Traditional")
+cost_A_ml   = run_scnd(demand_A_ml, "A_ML")
+
+cost_B_trad = run_scnd(demand_B_trad, "B_Traditional")
+cost_B_ml   = run_scnd(demand_B_ml, "B_ML")
+
+# ======================
+# FINAL RESULTS
+# ======================
+
+print("\n=== FINAL COMPARISON ===")
+
+print("\nProduct A:")
+print("Traditional Cost:", cost_A_trad)
+print("ML Cost:", cost_A_ml)
+
+print("\nProduct B:")
+print("Traditional Cost:", cost_B_trad)
+print("ML Cost:", cost_B_ml)
